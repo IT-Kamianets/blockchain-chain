@@ -1,0 +1,55 @@
+# chain.yaml: the one file that says what the chain is.
+# Check it with:   blockchain-chain validate
+# Apply it with:   blockchain-chain ignite --network local
+
+version: 1
+
+chain:
+  # <name>-<revision>, lower case. Change the revision when the chain restarts from a new genesis.
+  id: demo-local-1
+  name: Demo Chain
+  # Start of every account address: demo1...
+  prefix: demo
+  description: A chain created from the IT Kamianets chain template.
+
+coin:
+  name: Demo Coin
+  symbol: DEMO
+  display: demo
+  # 1 demo = 10^6 udemo. The base denom (udemo) is derived; set `base:` to choose another.
+  exponent: 6
+
+# Accounts funded at genesis on the local network. Balances are in display units.
+accounts:
+  - name: alice
+    balance: "1000000"
+  - name: bob
+    balance: "500000"
+
+# Genesis validators of the local network. Each must also be an account above.
+validators:
+  - name: alice
+    bonded: "100000"
+
+# Module parameters, merged into the params of each module in genesis.
+modules:
+  staking:
+    unbonding_time: 1814400s
+    max_validators: 100
+  slashing:
+    signed_blocks_window: "10000"
+
+# Other networks. A real network needs explicit addresses: the tooling never generates keys for it.
+networks:
+  testnet:
+    chain_id: demo-test-1
+    accounts:
+      - name: founder
+        address: demo1v4uxzmtsd3jj6en0w4hxgetj944k27fpyyv7z6ew
+        balance: "10000000"
+      - name: treasury
+        address: demo1v4uxzmtsd3jj6arjv4shxatj0ykkketew0zfku
+        balance: "5000000"
+    validators:
+      - name: founder
+        bonded: "1000000"
