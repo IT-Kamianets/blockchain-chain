@@ -154,7 +154,7 @@ func TestIgniteWritesBothFiles(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("code %d: %s", code, errOut)
 	}
-	for _, want := range []string{"network    local (chain ID demo-local-1)", "wrote      config.yml", "wrote      app/chainspec.go", "ignite chain serve"} {
+	for _, want := range []string{"network    local (chain ID demo-local-1)", "wrote      config.yml", "wrote      app/chainspec/chainspec.go", "ignite cosmos chain serve"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -162,8 +162,14 @@ func TestIgniteWritesBothFiles(t *testing.T) {
 	if y := read(t, "config.yml"); !strings.Contains(y, "default_denom: udemo") || !strings.HasPrefix(y, yamlMarker) {
 		t.Errorf("config.yml wrong:\n%s", y)
 	}
-	if g := read(t, "app/chainspec.go"); !strings.Contains(g, `AccountAddressPrefix = "demo"`) || !strings.HasPrefix(g, goMarker) {
+	g := read(t, "app/chainspec/chainspec.go")
+	if !strings.Contains(g, `AccountAddressPrefix = "demo"`) || !strings.HasPrefix(g, goMarker) {
 		t.Errorf("chainspec.go wrong:\n%s", g)
+	}
+	// Ignite declares AccountAddressPrefix in package app, so the constants
+	// must never be generated into that package by default.
+	if !strings.Contains(g, "package chainspec\n") {
+		t.Errorf("chainspec.go must be package chainspec:\n%s", g)
 	}
 }
 
@@ -192,7 +198,7 @@ func TestIgniteNeverOverwritesHandWrittenFiles(t *testing.T) {
 	if read(t, "config.yml") != hand {
 		t.Error("hand written file was overwritten")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "app", "chainspec.go")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, "app", "chainspec", "chainspec.go")); err == nil {
 		t.Error("nothing may be written when the first file is refused")
 	}
 	if code, _, e := run(t, "ignite", "-force"); code != ExitOK {
@@ -202,7 +208,7 @@ func TestIgniteNeverOverwritesHandWrittenFiles(t *testing.T) {
 		t.Error("-force did not replace the file")
 	}
 
-	os.WriteFile(filepath.Join(dir, "app", "chainspec.go"), []byte("package app\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "app", "chainspec", "chainspec.go"), []byte("package chainspec\n"), 0o600)
 	before := read(t, "config.yml")
 	os.WriteFile(filepath.Join(dir, "config.yml"), []byte(before+"# touched\n"), 0o600)
 	if code, _, errOut := run(t, "ignite"); code != ExitUsage || !strings.Contains(errOut, "chainspec.go") {
@@ -227,7 +233,7 @@ accounts:`, 1)
 	if code != ExitOK {
 		t.Fatalf("%d: %s", code, errOut)
 	}
-	if !strings.Contains(out, "wrote      config.testnet.yml") || !strings.Contains(out, "ignite chain init --config config.testnet.yml") {
+	if !strings.Contains(out, "wrote      config.testnet.yml") || !strings.Contains(out, "ignite cosmos chain init --config config.testnet.yml") {
 		t.Errorf("output:\n%s", out)
 	}
 	if strings.Contains(out, "chainspec.go") {
@@ -249,7 +255,7 @@ func TestIgniteErrors(t *testing.T) {
 	if code, _, errOut := run(t, "ignite", "-go-package", "my-app"); code != ExitUsage || !strings.Contains(errOut, "package name") {
 		t.Errorf("bad package: %d %q", code, errOut)
 	}
-	if code, _, errOut := run(t, "ignite", "-go-out", "missing/dir/x.go"); code != ExitUsage || !strings.Contains(errOut, "does not exist") {
+	if code, _, errOut := run(t, "ignite", "-go-out", "missing/deeper/dir/x.go"); code != ExitUsage || !strings.Contains(errOut, "does not exist") {
 		t.Errorf("missing dir: %d %q", code, errOut)
 	}
 	if code, _, _ := run(t, "ignite", "-f", "nope.yaml"); code != ExitUsage {
