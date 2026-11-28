@@ -35,6 +35,7 @@ func commands() []command {
 	return []command{
 		{"validate", "check chain.yaml and report every problem", runValidate},
 		{"ignite", "write the Ignite config and the Go constants of the chain from chain.yaml", runIgnite},
+		{"site", "write the settings of the chain's website (docs/chain.json) from chain.yaml", runSite},
 		{"version", "print the version", runVersion},
 	}
 }

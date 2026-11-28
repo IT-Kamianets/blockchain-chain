@@ -105,6 +105,20 @@ Before v0.2.0 the file was written to `app/chainspec.go` in package `app`,
 which does not compile in a chain scaffolded by Ignite. Delete that file when
 you upgrade.
 
+### `blockchain-chain site`
+
+Writes the settings of the chain's website, `docs/chain.json` in the chain
+constructor: chain ID, name, prefix, native coin and the public endpoints.
+
+| Flag | Default | |
+|---|---|---|
+| `-network` | `local` | the network to describe |
+| `-o` | `docs/chain.json` | file to write |
+| `-rpc` | `http://localhost:26657` | public CometBFT RPC address |
+| `-rest` | `http://localhost:1317` | public REST address |
+| `-gas-price` | `0.025` | gas price in the native coin, for wallets |
+| `-repo` | | URL of the chain's repository |
+
 ### `blockchain-chain version`
 
 Prints the version.
@@ -186,7 +200,7 @@ src, err := gen.Constants(r, "chainspec") // Go constants
 ```
 
 Packages: `spec` (parse, validate, resolve), `ignite` (Ignite config), `gen`
-(Go constants).
+(Go constants, website settings with `gen.Site`).
 
 ## Development
 

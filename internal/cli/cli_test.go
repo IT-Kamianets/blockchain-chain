@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -289,5 +290,43 @@ func TestIgniteCustomOutputPath(t *testing.T) {
 func TestFirstBytes(t *testing.T) {
 	if string(firstBytes([]byte("abc"), 10)) != "abc" || string(firstBytes([]byte("abcdef"), 3)) != "abc" {
 		t.Error("firstBytes wrong")
+	}
+}
+
+// --- site command ---
+
+func TestSiteWritesChainJSON(t *testing.T) {
+	dir := chainDir(t, goodSpec)
+	if err := os.Mkdir(filepath.Join(dir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := run(t, "site", "-rpc", "https://rpc.demo.example", "-rest", "https://api.demo.example", "-repo", "https://github.com/demo/demo")
+	if code != ExitOK {
+		t.Fatalf("code %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "wrote      docs/chain.json") {
+		t.Errorf("output %q", out)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(read(t, "docs/chain.json")), &got); err != nil {
+		t.Fatal(err)
+	}
+	coin := got["coin"].(map[string]any)
+	if got["chainId"] != "demo-local-1" || got["prefix"] != "demo" || got["rpc"] != "https://rpc.demo.example" || coin["base"] != "udemo" || coin["exponent"] != float64(6) || got["gasPrice"] != "0.025" {
+		t.Errorf("chain.json %v", got)
+	}
+	first := read(t, "docs/chain.json")
+	run(t, "site", "-rpc", "https://rpc.demo.example", "-rest", "https://api.demo.example", "-repo", "https://github.com/demo/demo")
+	if read(t, "docs/chain.json") != first {
+		t.Error("site output must be deterministic")
+	}
+	if code, _, _ := run(t, "site", "-o", "missing/dir/chain.json"); code != ExitUsage {
+		t.Errorf("missing dir: %d", code)
+	}
+	if code, _, _ := run(t, "site", "-rpc", ""); code != ExitUsage {
+		t.Errorf("empty rpc: %d", code)
+	}
+	if code, _, _ := run(t, "site", "-network", "nope"); code != ExitInvalid {
+		t.Errorf("unknown network: %d", code)
 	}
 }
