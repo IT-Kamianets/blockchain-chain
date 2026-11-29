@@ -11,8 +11,10 @@ generates everything else from it, so the same value is never written in two pla
 ```
 chain.yaml ──validate──▶ every problem reported at once
      │
-     └──ignite──▶ config.yml                  (Ignite: genesis, accounts, validators, module params)
-               └▶ app/chainspec/chainspec.go  (Go constants compiled into the chain binary)
+     ├──ignite──▶ config.yml                  (Ignite: genesis, accounts, validators, module params)
+     │         └▶ app/chainspec/chainspec.go  (Go constants compiled into the chain binary)
+     ├──site────▶ docs/chain.json             (settings of the chain's website)
+     └──genesis─▶ genesis.<network>.json      (the genesis of a testnet or mainnet)
 ```
 
 ## Install
@@ -119,6 +121,78 @@ constructor: chain ID, name, prefix, native coin and the public endpoints.
 | `-gas-price` | `0.025` | gas price in the native coin, for wallets |
 | `-repo` | | URL of the chain's repository |
 
+### `blockchain-chain genesis`
+
+Builds the `genesis.json` of a network under `networks:` (a testnet or a
+mainnet; the local network is Ignite's job). No chain has to run.
+
+```
+$ blockchain-chain genesis --network testnet --binary demod
+network    testnet (chain ID demo-test-1)
+starts     2027-01-15T12:00:00Z
+accounts   2, total supply 15000000 demo
+validators 1 (gentx)
+wrote      genesis.testnet.json
+sha256     d217d8b1ab35fa096135cffbbd84d315c85fd962a4b2a12067002af60f5baedc
+```
+
+| Flag | Default | |
+|---|---|---|
+| `-network` | | the network, required |
+| `-base` | | genesis to start from, as written by `<binary> init` |
+| `-binary` | | chain binary: makes the base genesis with `init` when `-base` is not given, and checks the result with `<binary> genesis validate` |
+| `-o` | `genesis.<network>.json` | file to write |
+| `-prelaunch` | | leave the validators out: the genesis the genesis validators make their gentxs from |
+| `-check` | | write nothing; exit 1 when the file differs from what `chain.yaml` gives (for CI) |
+
+One of `-base` and `-binary` is required.
+
+**How it works.** The genesis starts from the chain binary's own default
+genesis (every module with its default state), so it always fits the modules
+the binary has. With `-binary` the tool runs `<binary> init` in a temporary
+home; with `-base` it reads a file you made once the same way, which suits CI
+where the binary is not built. Then it applies the spec, as plain JSON:
+
+1. `chain_id` and `genesis_time` of the network.
+2. The native coin: every denom field that holds the base genesis's default
+   bond denom (for example `stake`) becomes the coin's base denom, and the coin
+   metadata goes into bank.
+3. Module parameters: the top level `modules:` with the network's own
+   `modules:` merged over them, into `app_state.<module>.params`. **Every key
+   must exist in the base genesis** and keep its kind (object, list, string,
+   number, boolean), so a typo is an error instead of a silently ignored
+   field. Numbers become strings where the genesis has a string (64 bit
+   integers and decimals in protobuf JSON). Lists are replaced whole.
+4. The accounts (in auth, in spec order) and their balances.
+5. The validators, see below.
+6. `bank.supply`, recomputed from all balances; with `total_supply` set the
+   native coin must add up to it.
+7. Checks the chain would otherwise only report at start: bond and mint denom,
+   gentxs signed by the right accounts for the right stake in the native coin,
+   unique consensus keys, the minimum commission. With `-binary` the binary's
+   `genesis validate` runs too.
+
+The output is deterministic: keys sorted, two space indent. The same spec,
+base genesis and gentxs always give the same bytes, so `-check` can guard a
+committed genesis and the printed sha256 is what node operators compare
+(`deploy/scripts/init-node.sh` in the chain constructor takes it).
+
+**Validators.** Each validator of a network joins in one of two ways, the same
+way for every validator of that network:
+
+- `gentx: gentx/<name>.json`: a signed genesis transaction. The launch goes
+  like this: the coordinator runs `genesis --prelaunch` and sends that file to
+  the validators; each validator puts it in its node home and runs
+  `<binary> genesis gentx` (or `deploy/scripts/gentx.sh` of the constructor)
+  and sends the gentx file back; the coordinator saves them next to
+  `chain.yaml` and runs `genesis` again. The gentx must stake exactly `bonded`
+  in the native coin and be signed by the validator's account.
+- `pubkey: <base64>`: only the validator's consensus key (the `key` of
+  `<binary> comet show-validator`), with optional `moniker` and `commission`.
+  The validator is written into the staking genesis with its self delegation;
+  staking bonds it when the chain starts. Simpler for a network run by one
+  organisation, since no one has to sign anything before the launch.
+
 ### `blockchain-chain version`
 
 Prints the version.
@@ -128,7 +202,7 @@ Prints the version.
 | Code | Meaning |
 |---|---|
 | 0 | success |
-| 1 | the chain spec is invalid |
+| 1 | the chain spec is invalid, the genesis cannot be built, or `genesis -check` found a stale file |
 | 2 | wrong command line, or a file could not be read or written |
 
 ## `chain.yaml`
@@ -161,13 +235,20 @@ modules:                  # merged into the params of each module in genesis
   staking:
     unbonding_time: 1814400s
 
-networks:                 # networks other than local
+networks:                 # networks other than local, optional
   testnet:
     chain_id: demo-test-1
+    genesis_time: "2027-01-15T12:00:00Z"   # RFC 3339; required by `genesis`
+    total_supply: "15000000"               # optional: the accounts must add up to it
     accounts:
       - { name: founder, address: demo1..., balance: "10000000" }
     validators:
-      - { name: founder, bonded: "1000000" }
+      - { name: founder, bonded: "1000000", gentx: gentx/founder.json }
+      # or: { name: founder, bonded: "1000000", pubkey: <base64>, moniker: Founder,
+      #       commission: { rate: "0.10", max_rate: "0.20", max_change_rate: "0.01" } }
+    modules:                               # merged over the top level modules
+      gov:
+        voting_period: 172800s
 ```
 
 ### Rules
@@ -188,6 +269,20 @@ networks:                 # networks other than local
 - `local` is built in and cannot be redefined under `networks`.
 - Module parameters follow the protobuf JSON of the module: big numbers and
   durations are strings (`"10000"`, `1814400s`).
+- **Top level modules apply to every network**; a network's own `modules:`
+  win key by key (nested objects merge, lists are replaced). Short periods for
+  local development therefore belong in the top level only when every network
+  may use them; otherwise override them per network.
+- `gentx`, `pubkey`, `moniker` and `commission` are for validators under
+  `networks:` only. A validator gives `gentx` or `pubkey`, not both, and all
+  validators of a network use the same one. `moniker` and `commission` go with
+  `pubkey` (a gentx carries its own). Commission rates are fractions between 0
+  and 1, with `rate` and `max_change_rate` at most `max_rate`; the default is
+  0.10, at most 0.20, changing by 0.01.
+- Gentx paths are relative to `chain.yaml`. `validate` notes a gentx file that
+  does not exist yet (normal before the launch) without failing.
+- Two accounts of one list cannot share an address, and two validators cannot
+  share a consensus key or a gentx file.
 
 ## Using it as a library
 
@@ -197,16 +292,31 @@ r, err := s.Resolve("local")          // validated, amounts in base units
 cfg, err := ignite.Build(r)           // Ignite config
 yml, err := cfg.YAML()
 src, err := gen.Constants(r, "chainspec") // Go constants
+
+t, err := s.Resolve("testnet")
+res, err := genesis.Build(t, genesis.Inputs{Base: baseJSON, Gentxs: gentxs}) // gentxs by validator name
+os.WriteFile("genesis.testnet.json", res.JSON, 0o644)                         // res.Summary.SHA256
 ```
 
 Packages: `spec` (parse, validate, resolve), `ignite` (Ignite config), `gen`
-(Go constants, website settings with `gen.Site`).
+(Go constants, website settings with `gen.Site`), `genesis` (network genesis).
 
 ## Development
 
 ```
 go vet ./...
 go test -race -cover ./...
+```
+
+The end-to-end test of `genesis` builds a testnet genesis from a gentx and a
+mainnet genesis from a consensus pubkey with a real chain binary, starts a
+node from each on free local ports and waits for blocks. It runs when
+`BLOCKCHAIN_CHAIN_E2E_BINARY` names the binary, for example the `demod` of
+[blockchain-constructor-chain](https://github.com/IT-Kamianets/blockchain-constructor-chain)
+(`make build` there):
+
+```
+BLOCKCHAIN_CHAIN_E2E_BINARY=$PWD/../blockchain-constructor-chain/build/demod go test -run TestGenesisStartsAChain -v ./internal/cli/
 ```
 
 Pushing a tag such as `v0.1.0` runs the release workflow, which builds the CLI

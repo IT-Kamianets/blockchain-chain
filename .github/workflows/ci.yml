@@ -19,3 +19,5 @@ jobs:
       - run: go test -race -cover ./...
       - name: the shipped example validates
         run: go run ./cmd/blockchain-chain validate -f examples/chain.yaml
+      - name: the shipped example builds a pre-launch testnet genesis
+        run: go run ./cmd/blockchain-chain genesis -f examples/chain.yaml -network testnet -base genesis/testdata/base.json -prelaunch -o "$RUNNER_TEMP/genesis.json"

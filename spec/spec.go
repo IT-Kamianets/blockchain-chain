@@ -91,6 +91,31 @@ type Validator struct {
 	Name string `yaml:"name"`
 	// Bonded is the amount of the native coin it stakes, in display units.
 	Bonded string `yaml:"bonded"`
+
+	// The fields below are for networks other than local, where the genesis
+	// command builds the genesis. A validator gives either Gentx or Pubkey,
+	// and every validator of one network uses the same one of the two.
+
+	// Gentx is the path of the validator's signed genesis transaction
+	// (`<binary> genesis gentx`), relative to the directory of chain.yaml.
+	Gentx string `yaml:"gentx,omitempty"`
+	// Pubkey is the validator's ed25519 consensus public key in base64, the
+	// "key" of `<binary> comet show-validator`. The genesis command then
+	// writes the validator into the staking genesis itself, without a gentx.
+	Pubkey string `yaml:"pubkey,omitempty"`
+	// Moniker is the public name of a Pubkey validator. It defaults to Name.
+	Moniker string `yaml:"moniker,omitempty"`
+	// Commission of a Pubkey validator. It defaults to 0.10, at most 0.20,
+	// changing by at most 0.01 a day.
+	Commission *Commission `yaml:"commission,omitempty"`
+}
+
+// Commission is the commission of a validator, as decimal fractions such as
+// "0.10".
+type Commission struct {
+	Rate          string `yaml:"rate"`
+	MaxRate       string `yaml:"max_rate"`
+	MaxChangeRate string `yaml:"max_change_rate"`
 }
 
 // Network is a network other than local. It overrides the chain ID and,
@@ -98,10 +123,21 @@ type Validator struct {
 type Network struct {
 	// ChainID is the chain ID of this network.
 	ChainID string `yaml:"chain_id"`
+	// GenesisTime is when the network starts, in RFC 3339 UTC such as
+	// "2027-01-15T12:00:00Z". The genesis command needs it, so the same spec
+	// always gives the same genesis file.
+	GenesisTime string `yaml:"genesis_time,omitempty"`
+	// TotalSupply is the expected sum of all genesis balances, in display
+	// units. When set, the spec is invalid unless the accounts add up to it.
+	TotalSupply string `yaml:"total_supply,omitempty"`
 	// Accounts replaces the top level accounts when it is not empty.
 	Accounts []Account `yaml:"accounts,omitempty"`
 	// Validators replaces the top level validators when it is not empty.
 	Validators []Validator `yaml:"validators,omitempty"`
+	// Modules sets module parameters for this network only. They are merged
+	// over the top level modules: a parameter given here wins, the others
+	// keep the top level value.
+	Modules map[string]map[string]any `yaml:"modules,omitempty"`
 }
 
 // Parse reads a spec from YAML. Unknown fields are an error, so a typo in a

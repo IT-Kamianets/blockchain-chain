@@ -284,3 +284,148 @@ func TestNetworkNames(t *testing.T) {
 		t.Errorf("NetworkNames = %s", got)
 	}
 }
+
+const pubkey = "WaaKhthvInc6seTRp4pfYM8k4sopgv3d/W3butbWjJE="
+
+func genesisNetwork() Network {
+	return Network{
+		ChainID:     "demo-test-1",
+		GenesisTime: "2027-01-15T14:00:00+02:00",
+		TotalSupply: "1500",
+		Accounts: []Account{
+			{Name: "founder", Address: addrA, Balance: "1000"},
+			{Name: "treasury", Address: addrB, Balance: "500"},
+		},
+		Validators: []Validator{{Name: "founder", Bonded: "100", Gentx: "gentx/founder.json"}},
+		Modules:    map[string]map[string]any{"staking": {"max_validators": 50, "nested": map[string]any{"b": 2}}},
+	}
+}
+
+func TestNetworkGenesisFields(t *testing.T) {
+	s := valid()
+	s.Modules = map[string]map[string]any{
+		"staking": {"max_validators": 10, "unbonding_time": "60s", "nested": map[string]any{"a": 1}},
+		"gov":     {"voting_period": "60s"},
+	}
+	s.Networks = map[string]Network{"testnet": genesisNetwork()}
+	r, err := s.Resolve("testnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.GenesisTime.Format("2006-01-02T15:04:05Z07:00"); got != "2027-01-15T12:00:00Z" {
+		t.Errorf("genesis time %s, want it in UTC", got)
+	}
+	if r.TotalSupply.String() != "1500000000" {
+		t.Errorf("total supply %s", r.TotalSupply)
+	}
+	v := r.Validators[0]
+	if v.Gentx != "gentx/founder.json" || v.Address != addrA || v.Pubkey != nil {
+		t.Errorf("validator %+v", v)
+	}
+	st := r.Modules["staking"]
+	if st["max_validators"] != 50 || st["unbonding_time"] != "60s" || r.Modules["gov"]["voting_period"] != "60s" {
+		t.Errorf("merged modules %v", r.Modules)
+	}
+	if n := st["nested"].(map[string]any); n["a"] != 1 || n["b"] != 2 {
+		t.Errorf("nested objects must merge: %v", n)
+	}
+	if s.Modules["staking"]["max_validators"] != 10 {
+		t.Error("merging changed the top level modules")
+	}
+	// local keeps the top level modules and has no genesis time
+	l, err := s.Resolve("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Modules["staking"]["max_validators"] != 10 || !l.GenesisTime.IsZero() || !l.TotalSupply.IsNil() {
+		t.Errorf("local: %+v", l)
+	}
+}
+
+func TestPubkeyValidator(t *testing.T) {
+	s := valid()
+	n := genesisNetwork()
+	n.Validators = []Validator{{Name: "founder", Bonded: "100", Pubkey: pubkey}}
+	s.Networks = map[string]Network{"mainnet": n}
+	r, err := s.Resolve("mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := r.Validators[0]
+	if len(v.Pubkey) != 32 || v.Moniker != "founder" || v.Commission.Rate.String() != "0.100000000000000000" ||
+		v.Commission.MaxRate.String() != "0.200000000000000000" || v.Commission.MaxChangeRate.String() != "0.010000000000000000" {
+		t.Errorf("defaults: %+v", v)
+	}
+}
+
+func TestNetworkGenesisRules(t *testing.T) {
+	s := valid()
+	s.Validators[0].Gentx = "x.json"
+	n := genesisNetwork()
+	n.GenesisTime = "tomorrow"
+	n.TotalSupply = "1499"
+	n.Accounts[1].Address = addrA
+	n.Validators = []Validator{
+		{Name: "founder", Bonded: "100", Gentx: "a.json", Pubkey: pubkey},
+		{Name: "treasury", Bonded: "10", Pubkey: "short", Moniker: "T", Commission: &Commission{Rate: "0.5", MaxRate: "0.2", MaxChangeRate: "2"}},
+	}
+	n.Modules = map[string]map[string]any{"Bad": {"x": 1}, "gov": nil}
+	other := genesisNetwork()
+	other.ChainID = "demo-dev-1"
+	other.GenesisTime = "1970-01-01T00:00:00Z"
+	other.Validators = []Validator{
+		{Name: "founder", Bonded: "100", Moniker: "lonely"},
+		{Name: "treasury", Bonded: "10", Gentx: "b.json", Commission: &Commission{Rate: "0.1", MaxRate: "0.2", MaxChangeRate: "0.01"}},
+	}
+	s.Networks = map[string]Network{"testnet": n, "devnet": other}
+	is := issues(t, s.Validate())
+	for _, want := range [][2]string{
+		{"validators[0]", "for networks under networks:"},
+		{"networks.testnet.genesis_time", "RFC 3339"},
+		{"networks.devnet.genesis_time", "too far in the past"},
+		{"networks.testnet.total_supply", "is 1499 but the accounts add up to 1500"},
+		{"networks.testnet.accounts[1].address", "is used twice"},
+		{"networks.testnet.validators[0]", "either gentx or pubkey"},
+		{"networks.testnet.validators[1].pubkey", "base64 ed25519 key of 32 bytes"},
+		{"networks.testnet.validators[1].commission.rate", "must not exceed max_rate"},
+		{"networks.testnet.validators[1].commission.max_change_rate", "between 0 and 1"},
+		{"networks.testnet.validators", "not both in one network"},
+		{"networks.testnet.modules.Bad", ""},
+		{"networks.testnet.modules.gov", "has no parameters"},
+		{"networks.devnet.validators[0]", "moniker and commission need a pubkey"},
+		{"networks.devnet.validators[1]", "moniker and commission are part of the gentx"},
+	} {
+		if !hasIssue(is, want[0], want[1]) {
+			t.Errorf("missing issue %s: %s\nall: %v", want[0], want[1], is)
+		}
+	}
+}
+
+func TestDuplicateGentxAndPubkey(t *testing.T) {
+	s := valid()
+	n := genesisNetwork()
+	n.TotalSupply = ""
+	n.Validators = []Validator{{Name: "founder", Bonded: "100", Gentx: "a.json"}, {Name: "treasury", Bonded: "10", Gentx: "a.json"}}
+	m := genesisNetwork()
+	m.ChainID = "demo-main-1"
+	m.Validators = []Validator{{Name: "founder", Bonded: "100", Pubkey: pubkey}, {Name: "treasury", Bonded: "10", Pubkey: pubkey}}
+	s.Networks = map[string]Network{"testnet": n, "mainnet": m}
+	is := issues(t, s.Validate())
+	if !hasIssue(is, "networks.testnet.validators[1].gentx", "used twice") || !hasIssue(is, "networks.mainnet.validators[1].pubkey", "used twice") {
+		t.Errorf("issues: %v", is)
+	}
+}
+
+func TestMergeModules(t *testing.T) {
+	if MergeModules(nil, nil) != nil {
+		t.Error("nothing to merge must give nil")
+	}
+	got := MergeModules(nil, map[string]map[string]any{"gov": {"a": map[string]any{"b": 1}}})
+	if got["gov"]["a"].(map[string]any)["b"] != 1 {
+		t.Errorf("got %v", got)
+	}
+	got = MergeModules(map[string]map[string]any{"gov": {"a": "x", "l": []any{1}}}, map[string]map[string]any{"gov": {"a": map[string]any{"b": 1}, "l": []any{2}}})
+	if _, ok := got["gov"]["a"].(map[string]any); !ok || got["gov"]["l"].([]any)[0] != 2 {
+		t.Errorf("got %v", got)
+	}
+}

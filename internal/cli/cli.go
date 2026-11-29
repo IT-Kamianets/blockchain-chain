@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/IT-Kamianets/blockchain-chain/spec"
@@ -36,6 +37,7 @@ func commands() []command {
 		{"validate", "check chain.yaml and report every problem", runValidate},
 		{"ignite", "write the Ignite config and the Go constants of the chain from chain.yaml", runIgnite},
 		{"site", "write the settings of the chain's website (docs/chain.json) from chain.yaml", runSite},
+		{"genesis", "build the genesis file of a testnet or mainnet from chain.yaml", runGenesis},
 		{"version", "print the version", runVersion},
 	}
 }
@@ -128,5 +130,17 @@ func runValidate(args []string, out, errOut io.Writer) int {
 	fmt.Fprintf(out, "  prefix     %s\n", r.Prefix)
 	fmt.Fprintf(out, "  coin       %s (%s), 1 %s = 10^%d %s\n", r.Coin.Symbol, r.Coin.Base, r.Coin.Display, r.Coin.Exponent, r.Coin.Base)
 	fmt.Fprintf(out, "  networks   %s\n", strings.Join(s.NetworkNames(), ", "))
+	// A gentx file that does not exist yet is normal before a launch, while
+	// the validators make theirs, so it is a note and not a problem.
+	for _, name := range s.NetworkNames()[1:] {
+		for i, v := range s.Networks[name].Validators {
+			if v.Gentx == "" {
+				continue
+			}
+			if _, err := os.Stat(specPath(*file, v.Gentx)); err != nil {
+				fmt.Fprintf(out, "  note       networks.%s.validators[%d].gentx: %s is not there yet\n", name, i, v.Gentx)
+			}
+		}
+	}
 	return ExitOK
 }

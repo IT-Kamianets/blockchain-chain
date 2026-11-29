@@ -40,9 +40,16 @@ modules:
     signed_blocks_window: "10000"
 
 # Other networks. A real network needs explicit addresses: the tooling never generates keys for it.
+# Build the genesis of one with:
+#   blockchain-chain genesis --network testnet --binary demod --prelaunch   (for the validators' gentxs)
+#   blockchain-chain genesis --network testnet --binary demod               (the launch genesis)
 networks:
   testnet:
     chain_id: demo-test-1
+    # When the network starts. Fixed here so the same spec always gives the same genesis.
+    genesis_time: "2027-01-15T12:00:00Z"
+    # Optional: the accounts must add up to exactly this, in display units.
+    total_supply: "15000000"
     accounts:
       - name: founder
         address: demo1v4uxzmtsd3jj6en0w4hxgetj944k27fpyyv7z6ew
@@ -53,3 +60,18 @@ networks:
     validators:
       - name: founder
         bonded: "1000000"
+        # The signed genesis transaction the validator sends back, relative to this file.
+        # Instead of a gentx a validator can hand in only its consensus key:
+        #   pubkey: <the "key" of `demod comet show-validator`>
+        #   moniker: Founder
+        #   commission: {rate: "0.10", max_rate: "0.20", max_change_rate: "0.01"}
+        gentx: gentx/founder.json
+    # Module parameters of this network, merged over the top level `modules:`.
+    modules:
+      staking:
+        unbonding_time: 1209600s
+      gov:
+        voting_period: 172800s
+        expedited_voting_period: 86400s
+      mint:
+        inflation_max: "0.10"
